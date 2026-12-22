@@ -19,7 +19,7 @@ body.playing,body.playing canvas{cursor:none}
 </style>
 </head>
 <body>
-<div id="dot"></div><div id="mods"><h2 id="title">Mod menu</h2></div><div id="ui"><h1>Monki</h1><p>Push off the ground with your hands to move. Slap walls to climb. Tag the monkeys. Right stick turns.</p><button id="go">Enter VR</button> <button id="pc">Play on PC</button><p><button id="host">Host friends</button> <input id="code" size="7" maxlength="6" placeholder="code"> <button id="join">Join</button></p><p id="net">Playing alone</p><p>PC: WASD moves, mouse or arrow keys look, Space jumps or climbs, G spawns or throws in Sandbox, left click moves your left arm, right click your right arm. Esc pauses.</p></div>
+<div id="dot"></div><div id="mods"><h2 id="title">Mod menu</h2></div><div id="ui"><h1>Monki</h1><p>Push off the ground with your hands to move. Slap walls to climb. Tag the monkeys. Right stick turns.</p><button id="go">Enter VR</button> <button id="pc">Play on PC</button><p><button id="host">Host friends</button> <input id="code" size="7" maxlength="10" placeholder="code"> <button id="join">Join</button></p><p id="net">Playing alone</p><p>PC: WASD moves, mouse or arrow keys look, Space jumps or climbs, G spawns or throws in Sandbox, left click moves your left arm, right click your right arm. Esc pauses.</p></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
@@ -125,7 +125,9 @@ const hands=[0,1].map(i=>{
 let save={coins:0,own:{}};
 try{save=JSON.parse(localStorage.getItem('monki'))||save;}catch(e){}
 const store=()=>{try{localStorage.setItem('monki',JSON.stringify(save));}catch(e){}};
-const gold=()=>hands.forEach(h=>h.mesh.children[0].material.color.set(0xffc21a));
+if(!save.off)save.off={};
+const on=id=>!!save.own[id]&&!save.off[id];
+const gold=()=>hands.forEach(h=>h.mesh.children[0].material.color.set(on('gold')?0xffc21a:0x3b2a22));
 
 function monster(c,wings){
   const g=new T.Group();
@@ -149,7 +151,7 @@ const items=[
   return {id,price,show};
 });
 const pets={slime:monster(0x55cc44),bat:monster(0x8844cc,true),double:monster(0xffb000,true)};
-const gain=n=>{save.coins+=n*(save.own.double?2:1);store();};
+const gain=n=>{save.coins+=n*(on('double')?2:1);store();};
 label('50 COINS = FREE x2 MONSTER',0,3.3,34.7,6,Math.PI);
 if(save.own.gold)gold();
 
@@ -175,7 +177,7 @@ function shop(dt,head){
   }
   if(!save.own.double&&!save.noDouble&&save.coins>=50){save.own.double=true;store();}
   ['slime','bat','double'].forEach((id,i)=>{
-    const p=pets[id];p.visible=!!save.own[id];
+    const p=pets[id];p.visible=on(id);
     const goal=head.clone();goal.add(V([-.9,.9,0][i],0,i===2?1.4:.8).applyQuaternion(torso.quaternion));goal.y=id==='slime'?head.y-.5:head.y+.2;
     if(p.position.distanceTo(goal)>8)p.position.copy(goal);else p.position.lerp(goal,dt*2);
     p.lookAt(head.x,p.position.y,head.z);
@@ -406,7 +408,7 @@ function paintPC(){
   g.textAlign='center';g.fillStyle='#fff';g.font='bold 30px sans-serif';
   g.fillText(netText,320,40);g.fillText('Name: '+my.name+'    Typed: '+text,320,82);
   const button=(t,x,y,w,h,c,act)=>{g.fillStyle=c;g.fillRect(x+3,y+3,w-6,h-6);g.fillStyle='#fff';g.fillText(t,x+w/2,y+h/2+11);spots.push({x,y,w,h,act});};
-  button('Host room',0,100,213,60,'#2f6fd6',()=>document.getElementById('host').onclick());
+  button('Host room',0,100,213,60,'#2f6fd6',()=>{document.getElementById('code').value=text;document.getElementById('host').onclick();});
   button('Join code',213,100,214,60,'#3a8f55',()=>{document.getElementById('code').value=text;document.getElementById('join').onclick();});
   button('Set name',427,100,213,60,'#b5651d',()=>{if(text){my.name=text;text='';saveMe();}});
   [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<'].forEach((k,i)=>button(k,(i%10)*64,175+Math.floor(i/10)*55,64,55,'#34483f',()=>{text=k==='<'?text.slice(0,-1):clean(text+k);}));
@@ -496,11 +498,55 @@ const modeButtons=[['tag','TAG',0x3ddc6a],['sandbox','SANDBOX',0x3d7be0],['monst
   label(name,-2.7,y,25.4,1.4,0);
   return {id,cube};
 });
+// With friends in the room, the host's game picks ONE random player as the monster
+let monsterId=null,pressedMonster=false;
+const caughtAt={};
+function chooseMode(id){
+  if(guest||!links.length){setMode(id);return;}
+  const players=['host',...links.filter(c=>c.open).map(c=>c.peer)];
+  monsterId=id==='monster'?players[Math.floor(Math.random()*players.length)]:null;
+  links.forEach(c=>c.open&&c.send({cmd:'role',mode:id!=='monster'?id:c.peer===monsterId?'monster':'tag'}));
+  setMode(id!=='monster'?id:monsterId==='host'?'monster':'tag');
+}
+// Grab a friend with both hands and pull apart: they pop into cheese and stay on the map
+let grip=null;
+function popPlayer(id){
+  const f=friends[id];
+  if(f){popCheese(f.head.position.clone());f.hideUntil=Date.now()+2500;f.g.visible=false;}
+  else{popCheese(V(0,0,-1.5).applyQuaternion(gaze).add(myHead.position));status('You got cheese pulled!');}
+}
+function caught(by,target){
+  if(by!==monsterId||by===target||caughtAt[target]>Date.now())return;
+  caughtAt[target]=Date.now()+4000;
+  links.forEach(c=>c.open&&c.send({cmd:'pop',id:target}));
+  popPlayer(target);
+}
+function catchPlayers(){
+  const a=hands[0].mesh.position,b=hands[1].mesh.position,apart=a.distanceTo(b);
+  if(mode!=='monster'||!links.length){grip=null;return;}
+  if(!grip){
+    const id=Object.keys(friends).find(id=>friends[id].g.visible&&[a,b].every(p=>p.distanceTo(friends[id].head.position)<.5*size));
+    if(id)grip={id,start:apart};
+    return;
+  }
+  const f=friends[grip.id],mid=a.clone().add(b).multiplyScalar(.5);
+  if(!f||mid.distanceTo(f.head.position)>1.5*size){grip=null;return;}
+  strings.forEach(c=>stretch(c.m,a.clone().setY(a.y+c.y),b.clone().setY(b.y+c.y)));
+  if(apart-grip.start>.3*size){
+    if(!guest)caught('host',grip.id);else links[0].send({cmd:'caught',id:grip.id});
+    grip=null;
+  }
+}
 function touchModes(){
+  let onMonster=false;
   for(const b of modeButtons){
-    if(hands.some(h=>h.mesh.position.distanceTo(b.cube.position)<.22))setMode(b.id);
+    if(hands.some(h=>h.mesh.position.distanceTo(b.cube.position)<.22)){
+      if(b.id==='monster'){onMonster=true;if(!pressedMonster)chooseMode(b.id);}
+      else if(mode!==b.id||monsterId)chooseMode(b.id);
+    }
     b.cube.rotation.y+=mode===b.id?.04:0;b.cube.scale.setScalar(mode===b.id?1.25:1);
   }
+  return onMonster;
 }
 // Sandbox: press to spawn a toy, hold to carry it, let go to throw
 function grab(key,pos,pressed){
@@ -556,7 +602,7 @@ function moveBits(dt){
     const b=bits[i];b.v.y-=9.8*dt;b.m.position.addScaledVector(b.v,dt);
     if((b.t-=dt)<0){scene.remove(b.m);bits.splice(i,1);}
   }
-  if(!monkeys.some(m=>m.stretching))strings.forEach(c=>c.m.position.y=-9);
+  if(!grip&&!monkeys.some(m=>m.stretching))strings.forEach(c=>c.m.position.y=-9);
 }
 function cheesePull(m,dt){
   const h=m.held,solo=!h.two&&h.key==='pc'&&down.KeyR;
@@ -699,10 +745,156 @@ function useHammers(dt,head){
   if(!guest)for(const c of links){
     const f=friends[c.peer];
     if(!f||!c.open||c.hitAt>Date.now()||!near(f.head.position))continue;
-    c.hitAt=Date.now()+3000;c.send({cmd:id});popCheese(f.head.position.clone());
+    c.hitAt=Date.now()+3000;
+    // Kill pops them where they stand; only Kick and Ban remove them
+    if(id==='kill'){links.forEach(o=>o.open&&o.send({cmd:'pop',id:c.peer}));popPlayer(c.peer);continue;}
+    c.send({cmd:id});popCheese(f.head.position.clone());
     if(id!=='kill'){if(id==='ban')c.banned=true;setTimeout(()=>c.close(),300);}
   }
 }
+// EQUIP screen: switch the things you own on and off
+const gear=[['gold','Gold hands'],['speed','Speed'],['moon','Moon jump'],['slime','Slime pet'],['bat','Bat pet'],['double','X2 monster'],
+  ['glasses','Glasses'],['tophat','Top hat'],['crown','Crown'],['cape','Cape']];
+const worn=id=>wear[id]?save.worn.includes(id):on(id);
+function equip(id){
+  if(!save.own[id])return;
+  if(wear[id]){
+    const was=save.worn.includes(id);
+    save.worn=save.worn.filter(w=>wear[w]&&wear[w].slot!==wear[id].slot);
+    if(!was)save.worn.push(id);
+  }else{save.off[id]=!save.off[id];gold();}
+  store();
+}
+const ecv=document.createElement('canvas');ecv.width=600;ecv.height=580;
+const etex=new T.CanvasTexture(ecv);
+const gearM=add(new T.PlaneGeometry(1.2,1.16),new T.MeshBasicMaterial({map:etex,side:T.DoubleSide}),2.6,.75,28.4);
+gearM.rotation.y=-.8;
+let shownGear='';
+function paintGear(){
+  const state=gear.map(([id])=>save.own[id]?(worn(id)?2:1):0).join('');
+  if(state===shownGear)return;shownGear=state;
+  const g=ecv.getContext('2d');g.fillStyle='#182420';g.fillRect(0,0,600,580);
+  g.font='bold 30px sans-serif';g.textAlign='center';g.fillStyle='#ffe9a8';g.fillText('EQUIP',300,52);
+  gear.forEach(([id,name],i)=>{
+    const y=80+i*50;g.fillStyle='#fff';g.fillText(name,170,y+35);
+    g.fillStyle=['#555','#34483f','#3ddc6a'][state[i]];g.fillRect(340,y+4,240,42);
+    g.fillStyle=state[i]==='2'?'#0c2414':'#fff';g.fillText(['Not owned','Equip','Equipped'][state[i]],460,y+35);
+  });
+  etex.needsUpdate=true;
+}
+function tapGear(y){const item=gear[Math.floor((y-80)/50)];if(item)equip(item[0]);paintGear();}
+const picking=[false,false];
+function touchGear(){
+  paintGear();gearM.updateMatrixWorld();
+  hands.forEach((h,i)=>{
+    const p=gearM.worldToLocal(h.mesh.position.clone()),hit=Math.abs(p.x)<.6&&Math.abs(p.y)<.58&&Math.abs(p.z)<.08;
+    if(hit&&!picking[i])tapGear((.5-p.y/1.16)*580);
+    picking[i]=hit;
+  });
+}
+// Second computer: Monki Dash, hop over logs
+const dcv=document.createElement('canvas');dcv.width=640;dcv.height=360;
+const dtex=new T.CanvasTexture(dcv);
+const dashM=add(new T.PlaneGeometry(1.28,.72),new T.MeshBasicMaterial({map:dtex,side:T.DoubleSide}),-2.6,.8,28.4);
+dashM.rotation.y=.8;
+add(new T.BoxGeometry(1.5,.08,.4),mat(0x5a3b24),-2.6,.38,28.4).rotation.y=.8;
+if(!save.dashBest)save.dashBest=0;
+const run={state:'start',y:0,vy:0,logs:[],points:0,next:0};
+function drawDash(){
+  const g=dcv.getContext('2d');g.fillStyle='#1d2a5c';g.fillRect(0,0,640,360);
+  g.fillStyle='#3da35d';g.fillRect(0,300,640,60);
+  g.fillStyle='#8a5a2b';run.logs.forEach(l=>g.fillRect(l.x,300-l.h,l.w,l.h));
+  const y=300-run.y-44;
+  g.fillStyle='#6b4428';g.fillRect(80,y,44,44);g.fillStyle='#d9ab84';g.fillRect(90,y+10,30,28);
+  g.fillStyle='#111';g.fillRect(96,y+17,6,6);g.fillRect(109,y+17,6,6);
+  g.fillStyle='#fff';g.font='bold 28px sans-serif';g.textAlign='left';g.fillText('Score '+run.points+'   Best '+save.dashBest,20,38);
+  g.textAlign='center';g.font='bold 40px sans-serif';
+  if(run.state==='start')g.fillText('MONKI DASH - tap to play',320,160);
+  if(run.state==='over')g.fillText('Bonk! Tap to try again',320,160);
+  dtex.needsUpdate=true;
+}
+function hop(){
+  if(run.state!=='play'){Object.assign(run,{state:'play',y:0,vy:0,logs:[],points:0,next:.6});return;}
+  if(run.y===0)run.vy=720;
+}
+const tapping=[false,false];
+let aHeld=false;
+function playDash(dt,head){
+  dashM.updateMatrixWorld();
+  hands.forEach((h,i)=>{
+    const p=dashM.worldToLocal(h.mesh.position.clone()),hit=Math.abs(p.x)<.64&&Math.abs(p.y)<.36&&Math.abs(p.z)<.09;
+    if(hit&&!tapping[i])hop();
+    tapping[i]=hit;
+  });
+  const close=head.distanceTo(dashM.position)<3;
+  // right A button also jumps while you stand by the screen
+  const session=renderer.xr.getSession&&renderer.xr.getSession();
+  const a=!!session&&Array.from(session.inputSources).some(x=>x.handedness==='right'&&x.gamepad&&x.gamepad.buttons[4]&&x.gamepad.buttons[4].pressed);
+  if(a&&!aHeld&&close)hop();
+  aHeld=a;
+  if(run.state!=='play'||!close)return;
+  run.vy-=2200*dt;run.y=Math.max(0,run.y+run.vy*dt);if(run.y===0)run.vy=0;
+  const speed=260+run.points*5;
+  if((run.next-=dt)<=0){run.logs.push({x:660,w:30+Math.random()*24,h:34+Math.random()*30});run.next=.95+Math.random()*.7;}
+  for(const l of run.logs){
+    l.x-=speed*dt;
+    if(l.x<118&&l.x+l.w>86&&run.y<l.h-4)run.state='over';
+    if(!l.done&&l.x+l.w<80){l.done=true;run.points++;if(run.points>save.dashBest){save.dashBest=run.points;store();}}
+  }
+  run.logs=run.logs.filter(l=>l.x+l.w>0);
+  drawDash();
+}
+function tapDash(){hop();drawDash();}
+drawDash();
+// Coins and tags panel: the host can pick any player in the room
+let who=0;
+const vcv=document.createElement('canvas');vcv.width=640;vcv.height=440;
+const vtex=new T.CanvasTexture(vcv);
+const giveM=add(new T.PlaneGeometry(1.6,1.1),new T.MeshBasicMaterial({map:vtex,side:T.DoubleSide}),-2.3,.9,46.35);
+const people=()=>[null,...(guest?[]:links.filter(c=>c.open))];
+function paintGive(){
+  const list=people(),c=list[who%list.length],g=vcv.getContext('2d');
+  g.fillStyle='#182420';g.fillRect(0,0,640,440);g.font='bold 32px sans-serif';g.textAlign='center';
+  g.fillStyle='#ffe9a8';g.fillText('COINS AND TAGS',320,48);
+  const btn=(t,x,y,col)=>{g.fillStyle=col;g.fillRect(x,y,150,60);g.fillStyle='#fff';g.fillText(t,x+75,y+41);};
+  const name=c?(friends[c.peer]&&friends[c.peer].nt.said)||'FRIEND':'ME';
+  btn('NEXT',470,70,'#2f6fd6');g.fillStyle='#fff';g.fillText('Player: '+name,230,111);
+  [['Coins 100',150],['Coins 10',220],['Tag score 1',290]].forEach(([t,y])=>{g.fillStyle='#fff';g.fillText(t,150,y+41);btn('ADD',310,y,'#2f9e55');btn('DEL',470,y,'#c0392b');});
+  btn('OWNER',10,365,'#b58900');btn('ADMIN',170,365,'#c0502d');btn('MOD',330,365,'#3d63c0');btn('NO TAG',480,365,'#555');
+  vtex.needsUpdate=true;
+}
+// changes arriving for this player
+function receive(d){
+  if(Number.isFinite(d.coins))save.coins=Math.max(0,save.coins+d.coins);
+  if(Number.isFinite(d.tags))score=Math.max(0,score+d.tags);
+  if(Number.isInteger(d.tag))roles.forEach((r,i)=>r.tag.visible=i===d.tag);
+  store();
+}
+function tapGive(x,y){
+  if(guest)return;
+  const list=people(),c=list[who%list.length];
+  let d=null;
+  if(y>=70&&y<130&&x>470)who=(who+1)%list.length;
+  else if(y>=150&&y<350&&x>=310&&(y-150)%70<60){
+    const sign=x<465?1:-1,row=Math.floor((y-150)/70);
+    d=row===0?{coins:100*sign}:row===1?{coins:10*sign}:{tags:sign};
+  }else if(y>=365&&y<425)d={tag:x<160?0:x<320?1:x<475?2:-1};
+  if(d){
+    if(!c)receive(d);
+    else{if(d.tag!==undefined)c.tag=d.tag;c.send({cmd:'give',...d});}
+  }
+  paintGive();
+}
+const giving=[false,false];
+function touchGive(){
+  giveM.updateMatrixWorld();
+  hands.forEach((h,i)=>{
+    const p=giveM.worldToLocal(h.mesh.position.clone()),hit=Math.abs(p.x)<.8&&Math.abs(p.y)<.55&&Math.abs(p.z)<.09;
+    if(hit&&!giving[i])tapGive((p.x/1.6+.5)*640,(.5-p.y/1.1)*440);
+    giving[i]=hit;
+  });
+}
+paintGive();
 function touchStands(dt){
   for(const st of stands){
     st.show.rotation.y+=dt;
@@ -734,6 +926,7 @@ function makeFriend(){
 function show(id,d){
   if(!d||!nums(d.h,3)||!nums(d.q,4)||!nums(d.a,3)||!nums(d.b,3))return;
   const f=friends[id]||(friends[id]=makeFriend());
+  f.g.visible=!(f.hideUntil>Date.now());
   f.head.position.fromArray(d.h);f.head.quaternion.fromArray(d.q);
   f.torso.position.fromArray(d.h);f.torso.rotation.y=new T.Euler().setFromQuaternion(f.head.quaternion,'YXZ').y;f.hs[0].position.fromArray(d.a);f.hs[1].position.fromArray(d.b);
   const fs=d.s>=.4&&d.s<=3?d.s:1;[f.head,f.torso,...f.hs].forEach(o=>o.scale.setScalar(fs));
@@ -752,17 +945,20 @@ function share(dt,head){
 document.getElementById('host').onclick=()=>{
   if(typeof Peer==='undefined'){status('Multiplayer could not load');return;}
   if(guest||links.length)return;
-  const code=Array.from({length:6},()=>'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random()*31)]).join('');
+  const own=String(document.getElementById('code').value||'').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,10);
+  if(own&&own.length<4){status('Your code needs 4 or more letters.');return;}
+  const code=own||Array.from({length:6},()=>'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random()*31)]).join('');
   const peer=new Peer('monki-'+code);
   status('Starting...');
   peer.on('open',()=>status('Room code: '+code.toUpperCase()));
-  peer.on('error',()=>status('Could not host. Reload and try again.'));
+  peer.on('error',e=>status(e&&e.type==='unavailable-id'?'Code taken. Reload, pick another.':'Could not host. Reload and try again.'));
   peer.on('connection',c=>{
     if(links.length>=3){c.on('open',()=>c.close());return;}
     links.push(c);
     c.on('data',d=>{
       if(!d)return;
-      const safe={id:c.peer,h:d.h,q:d.q,a:d.a,b:d.b,r:-1,n:clean(d.n),c:d.c,s:d.s,w:d.w};
+      if(d.cmd==='caught'){caught(c.peer,d.id);return;}
+      const safe={id:c.peer,h:d.h,q:d.q,a:d.a,b:d.b,r:Number.isInteger(c.tag)?c.tag:-1,n:clean(d.n),c:d.c,s:d.s,w:d.w};
       show(c.peer,safe);links.forEach(o=>o!==c&&o.open&&o.send(safe));
     });
     c.on('close',()=>{links.splice(links.indexOf(c),1);drop(c.peer);links.forEach(o=>o.open&&o.send({id:c.peer,gone:true}));});
@@ -788,6 +984,9 @@ document.getElementById('join').onclick=()=>{
     c.on('data',d=>{
       if(!d)return;
       if(d.cmd==='kill'){tp=31;return;}
+      if(d.cmd==='give'){receive(d);return;}
+      if(d.cmd==='pop'){popPlayer(d.id);return;}
+      if(d.cmd==='role'){if(['tag','sandbox','monster'].includes(d.mode)){setMode(d.mode);status(d.mode==='monster'?'YOU are the monster!':'Run from the monster!');}return;}
       if(d.cmd==='kick'||d.cmd==='ban'){
         if(d.cmd==='ban')try{localStorage.setItem('monkiBan',code);}catch(e){}
         c.close();links.length=0;Object.keys(friends).forEach(drop);
@@ -844,6 +1043,11 @@ function pcClick(){
   if(sc&&sc.uv){tapPC(sc.uv.x*640,(1-sc.uv.y)*480);return;}
   const st=ray.intersectObject(staffM)[0];
   if(st&&st.uv){tapStaff(st.uv.x*640,(1-st.uv.y)*580);return;}
+  const gv=ray.intersectObject(giveM)[0];
+  if(gv&&gv.uv){tapGive(gv.uv.x*640,(1-gv.uv.y)*440);return;}
+  if(ray.intersectObject(dashM)[0]){tapDash();return;}
+  const eq=ray.intersectObject(gearM)[0];
+  if(eq&&eq.uv){tapGear((1-eq.uv.y)*580);return;}
   const hit=ray.intersectObjects(pad.map(k=>k.m).concat(menu.visible?keys.filter(k=>k.m.visible).map(k=>k.m):[]))[0];
   if(!hit)return;
   const p=pad.find(k=>k.m===hit.object),k=keys.find(k=>k.m===hit.object);
@@ -873,9 +1077,9 @@ function move(dt,frame){
   }
   if(count){
     push.divideScalar(count);rig.position.add(push);
-    vel.copy(push).divideScalar(dt).multiplyScalar(mods.SPEED?2.2:save.own.speed?1.4:1.1).clampLength(0,mods.SPEED?16:save.own.speed?10:7);
+    vel.copy(push).divideScalar(dt).multiplyScalar(mods.SPEED?2.2:on('speed')?1.4:1.1).clampLength(0,mods.SPEED?16:on('speed')?10:7);
   }else{
-    if(mods.NOCLIP)vel.multiplyScalar(.9);else vel.y-=(mods['LOW GRAVITY']?2.5:save.own.moon?4.5:9.8)*dt;rig.position.addScaledVector(vel,dt);
+    if(mods.NOCLIP)vel.multiplyScalar(.9);else vel.y-=(mods['LOW GRAVITY']?2.5:on('moon')?4.5:9.8)*dt;rig.position.addScaledVector(vel,dt);
   }
   for(const drop of mods.NOCLIP?[]:[0,.5]){
     const q=world(local);q.y-=drop*size;
@@ -940,7 +1144,7 @@ function life(dt,head){
   torso.position.copy(head);torso.rotation.y=new T.Euler().setFromQuaternion(gaze,'YXZ').y;
   [myHead,torso].concat(hands.map(h=>h.mesh),arms.flatMap(a=>[a.upper,a.fore,a.shoulder,a.elbow])).forEach(o=>o.scale.setScalar(size));
   drawArms(head);
-  touchGivers(dt);touchModes();touchMaps();touchStaff();useHammers(dt,head);moveToys(dt);moveBits(dt);touchStands(dt);myOutfit(myHead,torso,mode==='monster'?save.worn.concat('horns'):save.worn,size);
+  touchGivers(dt);pressedMonster=touchModes();catchPlayers();touchMaps();touchStaff();touchGive();touchGear();playDash(dt,head);useHammers(dt,head);moveToys(dt);moveBits(dt);touchStands(dt);myOutfit(myHead,torso,mode==='monster'?save.worn.concat('horns'):save.worn,size);
   share(dt,head);
   myTag.position.copy(head);myTag.position.y+=.55;myTag.rotation.y=torso.rotation.y;
   touchPC();
@@ -999,10 +1203,10 @@ function pcMove(dt){
   rig.scale.setScalar(1);camera.position.y=.72*size;
   const cam=new T.Quaternion().setFromEuler(new T.Euler(pitch,yaw,0,'YXZ'));
   camera.quaternion.copy(cam);
-  const run=mods.SPEED?10:save.own.speed?5.5:3.5;
+  const run=mods.SPEED?10:on('speed')?5.5:3.5;
   const dir=V((down.KeyD?1:0)-(down.KeyA?1:0),0,(down.KeyS?1:0)-(down.KeyW?1:0)).normalize().applyAxisAngle(up,yaw);
   vel.x=dir.x*run;vel.z=dir.z*run;
-  if(mods.NOCLIP)vel.y*=.9;else vel.y-=(mods['LOW GRAVITY']?2.5:save.own.moon?4.5:9.8)*dt;
+  if(mods.NOCLIP)vel.y*=.9;else vel.y-=(mods['LOW GRAVITY']?2.5:on('moon')?4.5:9.8)*dt;
   const look=V(0,0,-1).applyQuaternion(cam);
   if(mods.FLY&&down.KeyF)vel.copy(look).multiplyScalar(7);
   rig.position.addScaledVector(vel,dt);
@@ -1012,7 +1216,7 @@ function pcMove(dt){
     if(!n)continue;
     rig.position.add(q.sub(before));
     if(vel.dot(n)<0)vel.addScaledVector(n,-vel.dot(n));
-    if(down.Space)vel.y=(save.own.moon||mods['LOW GRAVITY']?4:5)*Math.sqrt(size);
+    if(down.Space)vel.y=(on('moon')||mods['LOW GRAVITY']?4:5)*Math.sqrt(size);
   }
   if(mods.PLATFORMS&&down.KeyE){
     if(!plats.pc){
@@ -1030,7 +1234,7 @@ function pcMove(dt){
   if(to!==null){rig.position.set(to===6?mapX:0,0,to);vel.set(0,0,0);tp=null;}
   hands.forEach((h,i)=>{
     const reach=arm[i]?(mods['LONG ARMS']?3.4:1.3):.45;
-    h.mesh.position.set(i?.22:-.22,-.22,-reach).multiplyScalar(size).applyQuaternion(cam).add(head);
+    h.mesh.position.set((i?1:-1)*(grip&&down.KeyR?.8:.22),-.22,-reach).multiplyScalar(size).applyQuaternion(cam).add(head);
     h.mesh.quaternion.copy(cam);
   });
   gaze.copy(cam);
