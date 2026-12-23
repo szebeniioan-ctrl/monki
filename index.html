@@ -16,10 +16,19 @@ body.playing,body.playing canvas{cursor:none}
 #mods h2{margin:0 0 4px;font-size:20px;color:#ffe9a8}
 #mods button{background:#34483f;border-radius:10px;text-align:left;cursor:pointer;font-size:16px;padding:12px}
 #mods button.on{background:#3ddc6a;color:#0c2414}
+#touch{display:none;position:fixed;inset:0;pointer-events:none;user-select:none;-webkit-user-select:none}
+#touch div,#touch button{position:fixed;pointer-events:auto;touch-action:none}
+#stick{left:24px;bottom:24px;width:120px;height:120px;border-radius:60px;background:rgba(255,255,255,.25);border:3px solid #fff}
+#knob{position:absolute!important;left:35px;top:35px;width:44px;height:44px;border-radius:25px;background:#fff;pointer-events:none!important}
+#touch button{width:76px;height:76px;border-radius:40px;opacity:.85}
+canvas{touch-action:none}
+#ui{max-height:85vh;overflow:auto}
 </style>
 </head>
 <body>
-<div id="dot"></div><div id="mods"><h2 id="title">Mod menu</h2></div><div id="ui"><h1>Monki</h1><p>Push off the ground with your hands to move. Slap walls to climb. Tag the monkeys. Right stick turns.</p><button id="go">Enter VR</button> <button id="pc">Play on PC</button><p><button id="host">Host friends</button> <input id="code" size="7" maxlength="10" placeholder="code"> <button id="join">Join</button></p><p id="net">Playing alone</p><p>PC: WASD moves, mouse or arrow keys look, Space jumps or climbs, G spawns or throws in Sandbox, left click moves your left arm, right click your right arm. Esc pauses.</p></div>
+<div id="dot"></div><div id="touch"><div id="stick"><div id="knob"></div></div>
+<button id="tjump" style="right:20px;bottom:30px">Jump</button><button id="tgrab" style="right:108px;bottom:80px">Grab</button>
+<button id="tfly" style="right:20px;bottom:120px">Fly</button><button id="tmenu" style="right:20px;top:20px">Mods</button><button id="texit" style="left:20px;top:20px">Exit</button></div><div id="mods"><h2 id="title">Mod menu</h2></div><div id="ui"><h1>Monki</h1><p>Push off the ground with your hands to move. Slap walls to climb. Tag the monkeys. Right stick turns.</p><button id="go">Enter VR</button> <button id="pc">Play on PC</button> <button id="phone">Play on phone</button><p><button id="host">Host friends</button> <input id="code" size="7" maxlength="10" placeholder="code"> <button id="join">Join</button></p><p id="net">Playing alone</p><p>PC: WASD moves, mouse or arrow keys look, Space jumps or climbs, G spawns or throws in Sandbox, left click moves your left arm, right click your right arm. Esc pauses.</p></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
@@ -72,9 +81,9 @@ for(let i=0;i<1500;i++){o.position.set((Math.random()-.5)*28,.08,(Math.random()-
 scene.add(blades);
 
 // Push a ball out of every box; returns the surface direction if it touched
-function collide(p,r){
+function collide(p,r,list=boxes){
   let n=null;
-  for(const b of boxes){
+  for(const b of list){
     let best=Infinity,axis,dir;
     for(const a of ['x','y','z']){
       const lo=p[a]-(b.min[a]-r),hi=b.max[a]+r-p[a];
@@ -308,7 +317,7 @@ function modMenu(frame,head,look,reach){
       if(!pose)continue;
       const q=reach(pose.transform.position);q.y-=.14;
       const mesh=add(new T.BoxGeometry(.4,.08,.4),mat(0x3d7be0),q.x,q.y,q.z);
-      const bx={min:q.clone().sub(V(.2,.04,.2)),max:q.clone().add(V(.2,.04,.2))};
+      const bx={plat:true,min:q.clone().sub(V(.2,.04,.2)),max:q.clone().add(V(.2,.04,.2))};
       boxes.push(bx);plats[side]={mesh,bx};
     }else if(!on&&plats[side]){
       scene.remove(plats[side].mesh);boxes.splice(boxes.indexOf(plats[side].bx),1);delete plats[side];
@@ -750,15 +759,17 @@ function useHammers(dt,head){
     const hand=hands.find(a=>a.mesh.position.distanceTo(h.home)<.45||a.mesh.position.distanceTo(V(h.home.x,h.home.y+.25,h.home.z))<.45);
     if(hand&&!h.down){
       if(h.id==='unban')monkeys.forEach(m=>{m.gone=0;m.g.visible=true;});
-      {const same=carry&&carry.h===h;if(carry)carry.h.g.position.copy(carry.h.home),carry.h.g.rotation.set(0,0,0);carry=same?null:{h,hand};}
+      {const same=carry&&carry.h===h;if(carry)carry.h.g.position.copy(carry.h.home),carry.h.g.rotation.set(0,0,0),carry.h.g.scale.set(1,1,1);carry=same?null:{h,hand};}
     }
     h.down=!!hand;
   }
   if(!carry)return;
   const p=carry.hand.mesh.position,dir=p.clone().sub(head).setY(0).normalize(),g=carry.h.g,id=carry.h.id;
-  g.position.copy(p).addScaledVector(dir,.25*size);
-  g.quaternion.setFromUnitVectors(V(0,1,0),dir);
-  const tip=p.clone().addScaledVector(dir,.5*size),near=q=>tip.distanceTo(q)<.45*Math.max(1,size);
+  // hold it by the handle, head up
+  g.position.copy(p);g.position.y+=.14*size;
+  g.quaternion.identity();g.scale.setScalar(size);
+  const tip=p.clone().addScaledVector(dir,.3*size),near=q=>tip.distanceTo(q)<.55*Math.max(1,size);
+  tip.y+=.15*size;
   if(id==='unban')return;
   for(const m of monkeys){
     const chest=m.g.position.clone();chest.y+=.6;
@@ -1076,6 +1087,16 @@ function extras(dt,head){
   if((bannerTime-=dt)<0)banner.visible=false;
   banner.position.set(0,.22,-.9).applyQuaternion(gaze).add(myHead.position);banner.quaternion.copy(gaze);
 }
+// Invisible fence: keeps you inside the area you're in, even with Fly or Noclip
+function fence(at){
+  let cx=0,hx=4.6,z0=25.45,z1=34.55;           // lobby
+  if(at.z<20){cx=mapX;hx=14.3;z0=-14.3;z1=14.3;}
+  else if(at.z>40){hx=3.6;z0=46.45;z1=53.55;}
+  const to=V(Math.max(cx-hx,Math.min(cx+hx,at.x)),Math.min(at.y,at.z<20?11:4),Math.max(z0,Math.min(z1,at.z)));
+  const fix=to.sub(at);
+  for(const a of ['x','y','z'])if(fix[a]&&vel[a]*fix[a]<0)vel[a]=0;
+  return fix;
+}
 function touchStands(dt){
   for(const st of stands){
     st.show.rotation.y+=dt;
@@ -1251,10 +1272,9 @@ function move(dt,frame){
     const delta=h.grip.position.clone().sub(h.last).multiplyScalar(size).applyQuaternion(rig.quaternion);
     h.last.copy(h.grip.position);
     const hw=world(long(h.grip.position));
-    if(mods.NOCLIP)h.anchor=null;
     if(h.anchor&&(delta.dot(h.n)>.006||hw.distanceTo(h.anchor)>.7*size))h.anchor=null;
-    else if(!h.anchor&&!mods.NOCLIP){
-      const q=hw.clone(),n=collide(q,.09*size);
+    else if(!h.anchor){
+      const q=hw.clone(),n=collide(q,.09*size,mods.NOCLIP?boxes.filter(b=>b.plat||b.max.y===0):boxes);
       if(n){h.anchor=q;h.n=n;beep(140,.07,'square',.05,70);}
     }
     if(h.anchor){push.add(h.anchor.clone().sub(hw));count++;}
@@ -1270,14 +1290,24 @@ function move(dt,frame){
     const squeeze=Array.from(renderer.xr.getSession().inputSources).some(x=>x.gamepad&&x.gamepad.buttons&&x.gamepad.buttons[1]&&x.gamepad.buttons[1].pressed);
     ride(dt,p0,v0,squeeze,fwd);
   }
+  if(mods.NOCLIP){
+    const stick=Array.from(renderer.xr.getSession().inputSources).find(x=>x.handedness==='left'&&x.gamepad);
+    const x=stick&&stick.gamepad.axes[2]||0,z=stick&&stick.gamepad.axes[3]||0;
+    if(Math.hypot(x,z)>.15){
+      const o=pose.transform.orientation,f=V(0,0,-1).applyQuaternion(new T.Quaternion(o.x,o.y,o.z,o.w)).applyQuaternion(rig.quaternion).setY(0).normalize();
+      rig.position.addScaledVector(f,-z*4*dt).addScaledVector(V(-f.z,0,f.x),x*4*dt);
+    }
+  }
   for(const drop of mods.NOCLIP?[]:[0,.5]){
     const q=world(local);q.y-=drop*size;
-    const before=q.clone(),n=collide(q,(drop?.18:.2)*size);
+    // head and body pass through things; only the floor still holds you up (hands do the rest)
+    const before=q.clone(),n=collide(q,(drop?.18:.2)*size,boxes.filter(b=>b.max.y===0));
     if(!n)continue;
     rig.position.add(q.sub(before));
     const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);
     if(n.y>0){vel.x*=.85;vel.z*=.85;}
   }
+  rig.position.add(fence(world(local)));
   const warp=(x,z)=>{
     const off=local.clone().multiplyScalar(size).applyQuaternion(rig.quaternion);
     rig.position.set(x-off.x,0,z-off.z);vel.set(0,0,0);hands.forEach(h=>h.anchor=null);
@@ -1409,11 +1439,12 @@ function pcMove(dt){
     if(vel.dot(n)<0)vel.addScaledVector(n,-vel.dot(n));
     if(down.Space)vel.y=(on('moon')||mods['LOW GRAVITY']?4:5)*Math.sqrt(size);
   }
+  {const at=rig.position.clone();at.y+=.72*size;rig.position.add(fence(at));}
   if(mods.PLATFORMS&&down.KeyE){
     if(!plats.pc){
       const q=rig.position.clone();q.y-=.05;
       const mesh=add(new T.BoxGeometry(1,.08,1),mat(0x3d7be0),q.x,q.y,q.z);
-      const bx={min:q.clone().sub(V(.5,.04,.5)),max:q.clone().add(V(.5,.04,.5))};
+      const bx={plat:true,min:q.clone().sub(V(.5,.04,.5)),max:q.clone().add(V(.5,.04,.5))};
       boxes.push(bx);plats.pc={mesh,bx};
     }
   }else if(plats.pc){scene.remove(plats.pc.mesh);boxes.splice(boxes.indexOf(plats.pc.bx),1);delete plats.pc;}
@@ -1434,7 +1465,7 @@ function pcMove(dt){
   if(down.KeyC)clearToys();
 }
 document.getElementById('pc').onclick=()=>{
-  pcOn=true;free=false;menu.visible=false;rig.rotation.set(0,0,0);camera.position.set(0,.72,0);
+  phone=false;pcOn=true;free=false;menu.visible=false;rig.rotation.set(0,0,0);camera.position.set(0,.72,0);
   document.getElementById('ui').style.display='none';
   document.getElementById('dot').className='on';document.body.className='playing';
   renderer.domElement.requestPointerLock();
@@ -1443,6 +1474,7 @@ document.onpointerlockchange=()=>{
   if(!document.pointerLockElement&&!free){pcOn=false;document.getElementById('ui').style.display='';document.getElementById('dot').className='';document.body.className='';}
 };
 addEventListener('mousemove',e=>{
+  if(phone)return;
   const x=e.clientX/innerWidth;
   edge=x<.12?-1:x>.88?1:0;
   if(!pcOn||free)return;
@@ -1450,7 +1482,7 @@ addEventListener('mousemove',e=>{
 });
 addEventListener('mousedown',e=>{
   if(e&&e.target&&e.target.closest&&e.target.closest('#mods')){e.preventDefault();return;}
-  if(!pcOn)return;
+  if(!pcOn||phone)return;
   panel(false);
   const side=e&&e.button===2?1:0;
   arm[side]=true;click=true;
@@ -1479,6 +1511,41 @@ addEventListener('keydown',e=>{
   if(e.key==='0'){page=(page+1)%3;showPage();}
 });
 addEventListener('keyup',e=>down[e.code]=false);
+// Phone: joystick to move, drag to look, buttons for the rest
+let phone=false,lookId=null,stickId=null,lx=0,ly=0;
+const el=id=>document.getElementById(id);
+function steer(x,y){
+  down.KeyA=x<-.35;down.KeyD=x>.35;down.KeyW=y<-.35;down.KeyS=y>.35;
+  el('knob').style.transform='translate('+x*40+'px,'+y*40+'px)';
+}
+function stickAt(e){
+  const r=el('stick').getBoundingClientRect();
+  let x=(e.clientX-r.left-60)/50,y=(e.clientY-r.top-60)/50;
+  const l=Math.max(1,Math.hypot(x,y));steer(x/l,y/l);
+}
+el('stick').onpointerdown=e=>{stickId=e.pointerId;el('stick').setPointerCapture(e.pointerId);stickAt(e);};
+el('stick').onpointermove=e=>{if(e.pointerId===stickId)stickAt(e);};
+el('stick').onpointerup=el('stick').onpointercancel=()=>{stickId=null;steer(0,0);};
+function hold(id,press,release){
+  const b=el(id);
+  b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);press();};
+  b.onpointerup=b.onpointercancel=release;
+}
+hold('tjump',()=>down.Space=true,()=>down.Space=false);
+hold('tfly',()=>down.KeyF=true,()=>down.KeyF=false);
+hold('tgrab',()=>{arm[1]=click=true;pcClick();},()=>{arm[1]=click=false;});
+el('tmenu').onclick=()=>{if(owner)panel(el('mods').style.display!=='flex');else say('Get a nametag in the staff room');};
+el('texit').onclick=()=>{phone=pcOn=false;steer(0,0);panel(false);el('touch').style.display='none';el('ui').style.display='';el('dot').className='';};
+renderer.domElement.onpointerdown=e=>{if(phone){lookId=e.pointerId;lx=e.clientX;ly=e.clientY;}};
+renderer.domElement.onpointermove=e=>{
+  if(!phone||e.pointerId!==lookId)return;
+  yaw-=(e.clientX-lx)*.006;pitch=Math.max(-1.5,Math.min(1.5,pitch-(e.clientY-ly)*.006));lx=e.clientX;ly=e.clientY;
+};
+renderer.domElement.onpointerup=()=>lookId=null;
+el('phone').onclick=()=>{
+  phone=pcOn=true;free=false;edge=0;menu.visible=false;rig.rotation.set(0,0,0);camera.position.set(0,.72,0);
+  el('ui').style.display='none';el('touch').style.display='block';el('dot').className='on';
+};
 renderer.setAnimationLoop((t,frame)=>{
   const dt=Math.min((t-prev)/1000,.03)||.011;prev=t;
   if(frame)move(dt,frame);else if(pcOn)pcMove(dt);
